@@ -1619,11 +1619,12 @@ function renderCanvas() {
       const startY = tElem.y + fontSize + 4;
 
       textLines.forEach((line, lidx) => {
+        const isCenter = tElem.style?.align === 'center' || (!tElem.style?.align && tElem.type === 'title');
         const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-        const posX = tElem.style?.align === 'center' ? tElem.x + tElem.width / 2 : tElem.x + 8;
+        const posX = isCenter ? tElem.x + tElem.width / 2 : tElem.x + 8;
         text.setAttribute('x', posX);
         text.setAttribute('y', startY + lidx * lineHeight);
-        text.setAttribute('text-anchor', tElem.style?.align || (tElem.type === 'title' ? 'center' : 'start'));
+        text.setAttribute('text-anchor', isCenter ? 'middle' : (tElem.style?.align || 'start'));
         text.setAttribute('font-family', tElem.style?.font_family || 'Inter, sans-serif');
         text.setAttribute('font-size', fontSize);
         text.setAttribute('font-weight', tElem.style?.font_weight || (tElem.type === 'title' ? '700' : 'normal'));
