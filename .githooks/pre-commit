@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Git pre-commit hook triggering Edit-Banana verification smoke suite
+set -e
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+exec "$REPO_ROOT/scripts/precommit_smoke.sh"

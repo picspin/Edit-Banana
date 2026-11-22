@@ -73,6 +73,12 @@ class RenderImageRequest(BaseModel):
     render_mode: Optional[str] = "overlay"
     bg_image_path: Optional[str] = "output/_tmp_parse.png"
 
+
+class CanvasCaptureRequest(BaseModel):
+    canvas_image_base64: str
+    canvas_width: int = 1024
+    canvas_height: int = 1024
+    format: str = "png"
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -840,9 +846,9 @@ async def api_render_image(req: RenderImageRequest):
             eh = max(1, int(el.get("height", 30)))
             style = el.get("style", {})
 
-            # Image Patches / Replaced Images
-            if el_type == "image_patch" or el.get("image_data"):
-                img_data = el.get("image_data")
+            # Image Patches / Replaced Images / Browser-rendered LaTeX math
+            img_data = el.get("rendered_image") or el.get("image_data")
+            if el_type == "image_patch" or img_data:
                 if img_data:
                     try:
                         if "," in img_data:
@@ -856,12 +862,11 @@ async def api_render_image(req: RenderImageRequest):
                             patch_img = patch_img.convert("RGB").resize((ew, eh))
                             base_img.paste(patch_img, (x, y))
                         out_c = safe_color(style.get("stroke"), "#f43f5e")
-                        if out_c:
+                        if out_c and el_type == "image_patch":
                             draw.rectangle([x, y, x + ew, y + eh], outline=out_c, width=int(style.get("stroke_width", 2)))
                     except Exception as pie:
-                        print(f"[api_render_image] Warning: could not render image_patch: {pie}")
+                        print(f"[api_render_image] Warning: could not render raster image: {pie}")
                     continue
-
             # Modules & Shapes
             if el_type in {"module", "shape", "rectangle", "container"}:
                 fill_mode = style.get("fill_mode", "wireframe")
@@ -916,6 +921,53 @@ async def api_render_image(req: RenderImageRequest):
         import traceback
         traceback.print_exc()
         raise HTTPException(500, f"Render image failed: {e}")
+
+
+@app.post("/api/render_canvas_capture")
+async def api_render_canvas_capture(req: CanvasCaptureRequest):
+    """Accept direct HTML5 Canvas / SVG foreignObject browser export stream
+    and save/return pixel-identical high-res PNG or JPG image.
+    """
+    try:
+        from PIL import Image
+        import io
+        b64_data = req.canvas_image_base64
+        if "," in b64_data:
+            b64_data = b64_data.split(",", 1)[1]
+        p_bytes = base64.b64decode(b64_data)
+        cap_img = Image.open(io.BytesIO(p_bytes))
+
+        fmt = "JPEG" if req.format.lower() in {"jpg", "jpeg"} else "PNG"
+        ext = "jpg" if fmt == "JPEG" else "png"
+        if fmt == "JPEG" and cap_img.mode in ("RGBA", "P"):
+            bg = Image.new("RGB", cap_img.size, (255, 255, 255))
+            if cap_img.mode == "RGBA":
+                bg.paste(cap_img, mask=cap_img.split()[3])
+            else:
+                bg.paste(cap_img.convert("RGB"))
+            cap_img = bg
+        elif fmt == "PNG" and cap_img.mode != "RGBA":
+            cap_img = cap_img.convert("RGBA")
+
+        out_filename = f"render_{int(time.time()*1000)}.{ext}"
+        out_filepath = os.path.join(output_dir, out_filename)
+        cap_img.save(out_filepath, format=fmt, quality=95)
+
+        byte_arr = io.BytesIO()
+        cap_img.save(byte_arr, format=fmt, quality=95)
+        b64_res = base64.b64encode(byte_arr.getvalue()).decode("utf-8")
+
+        return {
+            "success": True,
+            "format": ext,
+            "filename": out_filename,
+            "url": f"/output/{out_filename}",
+            "data_url": f"data:image/{ext};base64,{b64_res}"
+        }
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(500, f"Canvas capture render failed: {e}")
 
 
 @app.post("/convert")

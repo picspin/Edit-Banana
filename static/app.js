@@ -42,7 +42,7 @@ const state = {
   
   undoStack: [],
 };
-
+window.state = state;
 // YOLO-Style Color Mapping
 const YOLO_COLORS = {
   title: '#ea580c',       // Bright Orange
@@ -877,12 +877,75 @@ async function generateReplacementForElement(el) {
   }
 }
 
-// Render direct raster export (PNG/JPG) through backend renderer
+// Cache KaTeX stylesheet text for SVG foreignObject raster capture
+let cachedKatexCss = '';
+async function getKatexCssText() {
+  if (cachedKatexCss) return cachedKatexCss;
+  try {
+    const res = await fetch('/static/katex.min.css');
+    cachedKatexCss = await res.text();
+  } catch (e) {
+    cachedKatexCss = '';
+  }
+  return cachedKatexCss;
+}
+
+// Capture a KaTeX LaTeX formula element into a pixel-exact PNG data URL
+async function captureKatexFormulaToImage(elem) {
+  if (!elem.latex || !window.katex) return null;
+  const w = Math.max(40, Math.round(elem.width));
+  const h = Math.max(24, Math.round(elem.height));
+  const color = elem.style?.text_color || '#b45309';
+  const fontSize = elem.style?.font_size || 16;
+  const css = await getKatexCssText();
+
+  let mathHtml = '';
+  try {
+    mathHtml = window.katex.renderToString(elem.latex, {
+      throwOnError: false,
+      displayMode: true
+    });
+  } catch (ke) {
+    return null;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><style>${css}</style><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:${color};font-size:${fontSize}px;">${mathHtml}</div></foreignObject></svg>`;
+  const dataUri = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const cvs = document.createElement('canvas');
+      cvs.width = w;
+      cvs.height = h;
+      const ctx = cvs.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      resolve(cvs.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUri;
+  });
+}
+window.captureKatexFormulaToImage = captureKatexFormulaToImage;
+// Render direct raster export (PNG/JPG) with KaTeX pixel-perfect formula capture
 async function handleExportRenderedImage(format) {
   const exportMenu = document.getElementById('exportMenu');
   if (exportMenu) exportMenu.style.display = 'none';
-  showToast(`正在渲染并导出 ${format.toUpperCase()} 图片...`);
+  showToast(`正在逐像素渲染 KaTeX 公式并导出 ${format.toUpperCase()}...`);
   try {
+    // Pre-capture KaTeX formula elements into rendered_image data URLs
+    const formulaElems = state.elements.filter(e => e.type === 'formula');
+    for (const f of formulaElems) {
+      try {
+        const captured = await captureKatexFormulaToImage(f);
+        if (captured) {
+          f.rendered_image = captured;
+        }
+      } catch (err) {
+        console.warn('Failed to capture formula element:', f.id, err);
+      }
+    }
+
     const res = await fetch('/api/render_image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -904,7 +967,7 @@ async function handleExportRenderedImage(format) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    showToast(`${format.toUpperCase()} 渲染图片导出成功`, 'success');
+    showToast(`${format.toUpperCase()} 高清图（含 KaTeX 像素级公式）导出成功！`, 'success');
   } catch (err) {
     console.error(err);
     showToast(`图片导出失败: ${err.message}`, 'error');
