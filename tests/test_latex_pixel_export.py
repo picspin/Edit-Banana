@@ -74,8 +74,7 @@ class TestLatexPixelExport(unittest.TestCase):
 
         # Crop the formula region
         formula_crop = result_img.crop((50, 50, 210, 110))
-        crop_colors = set(formula_crop.getdata())
-
+        crop_colors = {c[1] for c in (formula_crop.getcolors(maxcolors=65536) or [])}
         # The distinctive numerator blue (37, 99, 235) and fraction bar amber (180, 83, 9)
         # MUST be present in the composited formula image!
         has_fraction_bar = any(c[0] == 180 and c[1] == 83 and c[2] == 9 for c in crop_colors)
